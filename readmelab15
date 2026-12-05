@@ -1,0 +1,23 @@
+# The Bias-Variance Tradeoff: Choosing How Flexible a Model Should Be
+
+## Objective
+I wanted to see how model complexity affects prediction error and how cross-validation can help choose a polynomial degree.
+
+## Methodology
+- I used simulated data with a known nonlinear curve and compared polynomial models.
+- I measured bias squared and variance using 200 samples for each of six degrees.
+- I compared training and held-out errors for degrees 1 to 15.
+- I used 5-fold and nested cross-validation to compare models.
+- I wrote a `kfold_mse()` function and tested it with 5 and 10 folds.
+- I also looked at how increasing the training sample size and going past the interpolation point affected prediction error.
+
+## Key Findings
+- Variance increased from 0.0180 at degree 5 to 0.0994 at degree 15.
+- Degree 5 had the lowest held-out error.
+- Five-fold cross-validation selected degree 4 with an MSE of 0.1401.
+- Nested cross-validation gave a higher MSE of 0.2070.
+- With 10 folds, degree 4 had an MSE of 0.1409 and degree 5 had an MSE of 0.1457.
+- In the extension, the training and held-out MSEs at 2,000 observations were 0.2004 and 0.2030.
+- In the challenge, held-out MSE fell from about 7.045e23 at degree 61 to 0.3185 at degree 991, showing double descent.
+
+Overall, I learned that the model with the lowest training error is not necessarily the best model for predicting new data.
