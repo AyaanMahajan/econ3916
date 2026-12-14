@@ -1,0 +1,15 @@
+# Clustering Economies with K-Means
+
+## Objective
+I am comparing economies using ten development indicators instead of just income.
+
+## Method
+- Load the saved World Bank WDI data and remove aggregates and rows with too many missing values.
+- Record missing values and fill them with the column median.
+- Standardize the indicators, run K-Means, and plot the clusters using PCA.
+- Compare K values using the elbow plot and silhouette scores, then compare the clusters with the World Bank income groups.
+
+## Results to confirm
+The lab reference describes 209 economies, four clusters of 53, 11, 51 and 94 economies, and a best silhouette of 0.2729 at K=2. The two PCA components explain 54.8% of variance. These are reference values, not executed results yet. Replace this section with the actual outputs and summarize the completed prompt and verification rounds before submitting.
+
+Repository: https://github.com/AyaanMahajan/econ3916
