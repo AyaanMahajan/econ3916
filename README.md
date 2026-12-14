@@ -1,21 +1,21 @@
-# econ3916
-My ECON 3916 coursework and projects
+# Week 11 — Credit Card Default Modeling
 
+Ayaan Mahajan | ECON 3916
 
-Question
+I compare logistic regression and random forest on the same UCI dataset used in Week 10. I use an 80/20 stratified split with random_state=42 and five-fold cross-validation on the training set. Random forest has higher test average precision (0.552 vs 0.492). Feature importance is predictive, not causal.
 
-How is GDP per capita related to life expectancy across countries in 2007 after accounting for population size and broad region?
+## Run
+Keep the CSV next to the notebook. Open the notebook and run all cells to reproduce the results.
 
-Data
+For the dashboard, run in this folder:
 
-I use the Gapminder 2007 country data. Each row represents one country.
+```bash
+python3 -m pip install -r requirements.txt
+python3 -m streamlit run app.py
+```
 
-Source: https://raw.githubusercontent.com/plotly/datasets/master/gapminderDataFiveYear.csv
+The dashboard reads the saved `model_results.csv`. The app has not been run or deployed in this environment; add a screenshot of it running or its deployed URL for submission.
 
-How to run
+Data: https://archive.ics.uci.edu/dataset/350/default+of+credit+card+clients
 
-Open ECON3916FINAL.ipynb in Google Colab and run all cells from top to bottom.
-
-Main finding
-
-Countries with higher GDP per capita generally have higher life expectancy. In my main model, doubling GDP per capita is associated with about 3.26 more years of life expectancy, holding population size and region constant and i found this is a conditional association, not a causal effect.
+Repository: https://github.com/AyaanMahajan/econ3916
