@@ -1,0 +1,15 @@
+# Reading the Fed: FOMC Minutes as Data
+
+## Objective
+I want to see how language in Fed meeting minutes changes over time.
+
+## Method
+- Load and clean the frozen FOMC minutes dataset.
+- Build a TF-IDF matrix and identify the highest-scoring terms.
+- Score sentiment and uncertainty using the lab's short word lists.
+- Plot the scores over time and calculate individual TF-IDF scores.
+
+## Results
+Run the notebook to generate `README_Lab23.md` with actual results, including the meeting dates, matrix dimensions, top terms, sentiment averages, policy-event comparison and coronavirus score. This draft contains no unverified numerical findings.
+
+Repository (create before submission): https://github.com/AyaanMahajan/econ3916-lab23-fedspeak
