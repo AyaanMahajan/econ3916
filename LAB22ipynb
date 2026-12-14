@@ -1,0 +1,1384 @@
+{
+  "cells": [
+    {
+      "cell_type": "markdown",
+      "metadata": {
+        "id": "view-in-github",
+        "colab_type": "text"
+      },
+      "source": [
+        "<a href=\"https://colab.research.google.com/github/AyaanMahajan/econ3916/blob/main/LAB22ipynb\" target=\"_parent\"><img src=\"https://colab.research.google.com/assets/colab-badge.svg\" alt=\"Open In Colab\"/></a>"
+      ]
+    },
+    {
+      "cell_type": "markdown",
+      "metadata": {
+        "id": "ZFPwGtBk7qxz"
+      },
+      "source": [
+        "# Lab 22: Clustering Economies — Guided Lab\n",
+        "## ECON 3916: Applied Machine Learning for Economists\n",
+        "### Guided Construction Lab | 44 min Core + 55 min AI + 15 min Extension + take-home Challenge\n",
+        "\n",
+        "---\n",
+        "\n",
+        "**Learning Objectives:**\n",
+        "- Load a saved copy of the World Development Indicators, drop the World Bank's aggregates, and record which values were imputed\n",
+        "- Standardize the indicators with `StandardScaler`, and explain why K-Means needs it\n",
+        "- Fit K-Means with K=4, and see that each centroid is its cluster's mean\n",
+        "- Choose K with the elbow and the silhouette, and draw the clusters on two principal components\n",
+        "- Compare the clusters with the World Bank's income groups\n",
+        "- Write your own prompt for a function that chooses K, and check the AI's numbers against the lab's\n",
+        "\n",
+        "**Dataset:** World Bank World Development Indicators (WDI): 10 development indicators for every\n",
+        "economy the World Bank reports on, downloaded with `wbgapi` on 4 October 2026 and saved, so\n",
+        "everyone works on the same numbers. After the regional and income-group aggregates and the\n",
+        "sparsely reported economies are dropped, 209 remain.\n",
+        "\n",
+        "**Prerequisites:** the Part 0 sections of Labs 1-5, and the labs before this one. Lab 16's\n",
+        "`StandardScaler` is used again here; the clustering itself is new.\n",
+        "\n",
+        "**How this lab works:** Parts 1-5 are GUIDED: run each cell as it is, then answer the questions.\n",
+        "The AI-Assisted Expansion is required: as in Labs 16 and 19, you write the prompt yourself. Part 6\n",
+        "is an optional extension for two people, and the Challenge is a take-home.\n",
+        "\n",
+        "**Plan on about 1 hour 55 minutes** for the required work: setup, Parts 1-5, the AI-Assisted\n",
+        "Expansion, and the README and submission.\n",
+        "\n",
+        "**AI in the manual parts:** you may ask Colab to *explain* an error or a line of code (click **Explain error**, or select a line and ask Gemini to explain it). Do not ask it to write or fix code, and turn off AI code completion while you work on those parts. AI-assisted coding is allowed only where this lab says so.\n",
+        "\n",
+        "---"
+      ]
+    },
+    {
+      "cell_type": "markdown",
+      "metadata": {
+        "id": "GShsXG1k7qx1"
+      },
+      "source": [
+        "> ### What you write, and what you run\n",
+        ">\n",
+        "> **You write:**\n",
+        "> - The answers to the interpretation questions, in text cells: one each after Parts 3, 4 and 5.\n",
+        "> - **The AI-Assisted Expansion:** your own prompt, from scratch, asking AI for a function that chooses the number of clusters by silhouette and gives back its scores as a table; a revised prompt for round 2 if round 1 shows a `NO`, a missing line or an error (and round 3 if you need it); a short checking log, with the key lines explained in your own words; and two answers. Your prompts, the log and the answers are what is graded, not the AI's code.\n",
+        ">\n",
+        "> **You run and read:** everything else. Setup and Parts 1-5 are working code to learn from. Read each cell before you run it, and make sure you can say what each line does. The check cells in the AI section: run them; you need not follow their code. The AI's function is pasted, not typed.\n",
+        ">\n",
+        "> **Part 6** (optional, with a partner) is one guided cell in which you change one number. **The Challenge** (take-home) has no starter code: you write it in new cells, from the task. The **README** is text only: the prompt at the end is for documentation, not code."
+      ]
+    },
+    {
+      "cell_type": "markdown",
+      "metadata": {
+        "id": "5MdW0ev57qx2"
+      },
+      "source": [
+        "## Setup\n",
+        "\n",
+        "Colab has scikit-learn and matplotlib already. The first line installs `wbgapi`, the World Bank's\n",
+        "own package for its data API; only the optional live download in Part 1 uses it. The `!` runs\n",
+        "that line as a terminal command, not as Python.\n",
+        "\n",
+        "The lab reads a copy of the World Bank's data saved on 4 October 2026, so your numbers match the\n",
+        "expected outputs below exactly. That matters here: K-Means with one start is sensitive enough that\n",
+        "one country's updated Gini index can reshuffle the clusters."
+      ]
+    },
+    {
+      "cell_type": "code",
+      "execution_count": null,
+      "metadata": {
+        "id": "5AttSzED7qx3"
+      },
+      "outputs": [],
+      "source": [
+        "# GUIDED — run as-is\n",
+        "# Setup: install the World Bank's data package (for the optional live download), then the imports\n",
+        "!pip install wbgapi scikit-learn matplotlib -q\n",
+        "\n",
+        "import numpy as np\n",
+        "import pandas as pd\n",
+        "import matplotlib.pyplot as plt\n",
+        "\n",
+        "from sklearn.cluster import KMeans\n",
+        "from sklearn.preprocessing import StandardScaler\n",
+        "from sklearn.decomposition import PCA\n",
+        "from sklearn.metrics import silhouette_score\n",
+        "\n",
+        "print('Setup complete.')"
+      ]
+    },
+    {
+      "cell_type": "markdown",
+      "metadata": {
+        "id": "CmEDNGEs7qx4"
+      },
+      "source": [
+        "## Part 1: Load World Bank WDI Data (GUIDED — 11 min)\n",
+        "\n",
+        "We use 10 development indicators that capture different dimensions of economic development:\n",
+        "income, health, education, inequality, environment, connectivity, trade, labor markets, and\n",
+        "urbanization.\n",
+        "\n",
+        "They were downloaded from the World Bank's data API with `wbgapi` on 4 October 2026 and saved as\n",
+        "one CSV file, which Step 1 reads. The file has one row per economy, indexed by its three-letter\n",
+        "code (`USA`, `NGA`), with its name (`Country`), the ten indicators, and two columns from the World\n",
+        "Bank's list of economies: `aggregate` (True for a region or group, not a country) and\n",
+        "`income_level` (its income group, used in Part 5).\n",
+        "\n",
+        "Each indicator is the economy's most recent **non-empty** value (`wbgapi`'s `mrnev=1`), so two\n",
+        "numbers in one row can come from different years, some decades apart: one internet share of 0% is\n",
+        "from 1990 (American Samoa), one trade share from 1960 (Nigeria), one Gini index from 1992\n",
+        "(Trinidad and Tobago).\n",
+        "\n",
+        "- `pd.read_csv(..., index_col='economy')` uses the code column as the row labels;\n",
+        "  `float_precision='round_trip'` reads every number back exactly as it was saved.\n",
+        "- `try` runs the lines under it; if they raise an error (no internet, say), `except` runs instead\n",
+        "  and reads a copy of the file saved beside the notebook. Colab has no such copy, so a\n",
+        "  `FileNotFoundError` naming `data/lab-ch22-wdi-2026-10.csv` means the download failed: check the\n",
+        "  connection and run the cell again, or open `DATA_URL` in a browser, save the file, and upload it\n",
+        "  into a folder named `data` in Colab's Files pane (the folder icon on the left)."
+      ]
+    },
+    {
+      "cell_type": "code",
+      "execution_count": null,
+      "metadata": {
+        "id": "4qPO00si7qx4"
+      },
+      "outputs": [],
+      "source": [
+        "# GUIDED — run as-is\n",
+        "# Step 1: load the saved World Bank data, 10 development indicators for every economy\n",
+        "DATA_URL = ('https://raw.githubusercontent.com/RyanPiao/econ3916-student-notebooks/main/'\n",
+        "            '3916/data/lab-ch22-wdi-2026-10.csv')\n",
+        "LOCAL_COPY = 'data/lab-ch22-wdi-2026-10.csv'\n",
+        "\n",
+        "try:\n",
+        "    df = pd.read_csv(DATA_URL, index_col='economy', float_precision='round_trip')\n",
+        "except Exception:\n",
+        "    df = pd.read_csv(LOCAL_COPY, index_col='economy', float_precision='round_trip')\n",
+        "\n",
+        "indicators = {                                    # World Bank series code: column name\n",
+        "    'NY.GDP.PCAP.PP.CD': 'gdp_per_capita_ppp',\n",
+        "    'SP.DYN.LE00.IN': 'life_expectancy',\n",
+        "    'SP.DYN.IMRT.IN': 'infant_mortality',\n",
+        "    'SE.PRM.ENRR': 'primary_enrollment',\n",
+        "    'SI.POV.GINI': 'gini_index',\n",
+        "    'EN.GHG.CO2.PC.CE.AR5': 'co2_per_capita',     # CO2 per person, excluding land use\n",
+        "    'IT.NET.USER.ZS': 'internet_users_pct',\n",
+        "    'NE.TRD.GNFS.ZS': 'trade_pct_gdp',\n",
+        "    'SL.UEM.TOTL.ZS': 'unemployment_rate',\n",
+        "    'SP.URB.TOTL.IN.ZS': 'urban_population_pct',\n",
+        "}\n",
+        "feature_names = list(indicators.values())\n",
+        "print(f'Rows in the file: {len(df)}')"
+      ]
+    },
+    {
+      "cell_type": "markdown",
+      "metadata": {
+        "id": "Zh3Xo8R07qx5"
+      },
+      "source": [
+        "**Expected output:** `Rows in the file: 264`.\n",
+        "\n",
+        "> **Live data (optional, not for the submitted notebook).** To cluster today's numbers instead, in\n",
+        "> a copy of this notebook, replace Step 1's `try`/`except` with:\n",
+        "> ```python\n",
+        "> import wbgapi as wb\n",
+        "> econ = {e['id']: e for e in wb.economy.list()}\n",
+        "> df = wb.data.DataFrame(list(indicators), mrnev=1, labels=True).rename(columns=indicators)\n",
+        "> df['aggregate'] = [bool(econ[c]['aggregate']) for c in df.index]\n",
+        "> df['income_level'] = [econ[c]['incomeLevel'] for c in df.index]\n",
+        "> ```\n",
+        "> Every number from here on will differ from the expected outputs, and the clusters may not be the\n",
+        "> ones the questions describe.\n",
+        "\n",
+        "Not all 264 rows are countries. 47 are World Bank **aggregates**: `World`, `Euro area`,\n",
+        "`East Asia & Pacific`. Left in, a region would be clustered next to the countries that make it\n",
+        "up: the same people counted twice. Step 1, continued, removes them, then drops the economies\n",
+        "missing more than four of the ten indicators.\n",
+        "\n",
+        "- `df['aggregate']` is True for an aggregate, and `~` flips True and False, so\n",
+        "  `df[~df['aggregate']]` keeps the rest.\n",
+        "- `.dropna(thresh=6, subset=feature_names)` keeps a row only if at least 6 of the 10 indicators\n",
+        "  are present."
+      ]
+    },
+    {
+      "cell_type": "code",
+      "execution_count": null,
+      "metadata": {
+        "id": "1lyJDmOA7qx5"
+      },
+      "outputs": [],
+      "source": [
+        "# GUIDED — run as-is\n",
+        "# Step 1, continued: keep real countries, with at least 6 of the 10 indicators\n",
+        "n_before = len(df)\n",
+        "df = df[~df['aggregate']]\n",
+        "print(f'World Bank aggregates removed: {n_before - len(df)}')\n",
+        "\n",
+        "df = df.dropna(thresh=6, subset=feature_names)\n",
+        "print(f'Countries with at least 6 of 10 indicators: {len(df)}')"
+      ]
+    },
+    {
+      "cell_type": "markdown",
+      "metadata": {
+        "id": "xp45wui47qx5"
+      },
+      "source": [
+        "**Expected output:** 47 aggregates removed, and 209 countries left. (Not all are sovereign\n",
+        "states: Hong Kong, Greenland and West Bank and Gaza are among them, as the World Bank reports on\n",
+        "them separately.)\n",
+        "\n",
+        "K-Means cannot use a row with a blank in it, so Step 1, continued, fills each blank with its\n",
+        "column's median. First it measures what is missing: `.isna()` is True for a blank, and the mean of\n",
+        "True/False values is the share that are True. Then it records which cells it fills, in ten extra\n",
+        "columns ending `_imputed`. Those columns are documentation, not evidence: they never go into the\n",
+        "clustering. `.fillna(df[feature_names].median())` fills each column with that column's median.\n",
+        "`.idxmax()` gives the name of the column with the largest share missing."
+      ]
+    },
+    {
+      "cell_type": "code",
+      "execution_count": null,
+      "metadata": {
+        "id": "HZwvV55I7qx6"
+      },
+      "outputs": [],
+      "source": [
+        "# GUIDED — run as-is\n",
+        "# Step 1, continued: what is missing, a record of it, then each blank filled with its column's median\n",
+        "missing_pct = df[feature_names].isna().mean() * 100\n",
+        "print('Missing values per indicator, before imputation (%):')\n",
+        "print(missing_pct.round(1).sort_values(ascending=False).to_string())\n",
+        "\n",
+        "for f in feature_names:\n",
+        "    df[f + '_imputed'] = df[f].isna()\n",
+        "\n",
+        "df[feature_names] = df[feature_names].fillna(df[feature_names].median())\n",
+        "\n",
+        "worst = missing_pct.idxmax()\n",
+        "print(f'\\n{missing_pct[worst]:.1f}% of {worst} values are now the column median, not a measurement.')"
+      ]
+    },
+    {
+      "cell_type": "markdown",
+      "metadata": {
+        "id": "zPgX27uG7qx6"
+      },
+      "source": [
+        "**Expected output:** `gini_index` 18.2%, `unemployment_rate` 11.0%, `trade_pct_gdp` 7.7%,\n",
+        "`infant_mortality` 6.7%, `co2_per_capita` 3.8%, `gdp_per_capita_ppp` 3.3%,\n",
+        "`primary_enrollment` 1.9%, and 0.0% for the other three. Then: 18.2% of `gini_index` values are now\n",
+        "the column median.\n",
+        "\n",
+        "Median imputation pulls those countries toward the middle of the data, so they look more average\n",
+        "than they are. A cluster claim that leans on inequality is weaker than the numbers make it appear:\n",
+        "Step 3 counts the filled-in Gini values in each cluster, and they are not spread evenly."
+      ]
+    },
+    {
+      "cell_type": "markdown",
+      "metadata": {
+        "id": "qAK07xEs7qx6"
+      },
+      "source": [
+        "## Part 2: Standardize Features (GUIDED — 5 min)\n",
+        "\n",
+        "K-Means measures how far apart two countries are with the ordinary (Euclidean) distance across all\n",
+        "ten indicators. Step 2 shows each indicator's own scale: its mean, standard deviation, minimum and\n",
+        "maximum. `.describe()` computes those and more; `.T` turns the table on its side, one row per\n",
+        "indicator, and `[['mean', 'std', 'min', 'max']]` keeps four of its columns."
+      ]
+    },
+    {
+      "cell_type": "code",
+      "execution_count": null,
+      "metadata": {
+        "id": "GrlxD4zg7qx7"
+      },
+      "outputs": [],
+      "source": [
+        "# GUIDED — run as-is\n",
+        "# Step 2: the ten indicators on their own scales\n",
+        "print(df[feature_names].describe().T[['mean', 'std', 'min', 'max']].round(1))"
+      ]
+    },
+    {
+      "cell_type": "markdown",
+      "metadata": {
+        "id": "hdLKNDoo7qx7"
+      },
+      "source": [
+        "**Expected output:** GDP per capita runs from 1,154.9 to 163,354.0 dollars (PPP), with a standard\n",
+        "deviation of 32,112.8; infant mortality's standard deviation is 16.4, and the Gini index's is 6.4.\n",
+        "\n",
+        "Without standardization, one dollar of GDP per capita counts as much as one infant death per 1,000\n",
+        "births. GDP's standard deviation is about 2,000 times infant mortality's, so a typical gap in GDP\n",
+        "swamps a typical gap in any other indicator: the distances, and so the clusters, would be decided\n",
+        "almost entirely by GDP. `StandardScaler` transforms each feature to have mean 0 and standard\n",
+        "deviation 1:\n",
+        "\n",
+        "$$z_{ij} = \\frac{x_{ij} - \\bar{x}_j}{s_j}$$\n",
+        "\n",
+        "After standardization, a 1-unit difference in any feature is one standard deviation of that\n",
+        "feature, so each contributes on the same scale. `fit_transform` does two things: *fit* learns each\n",
+        "column's mean and standard deviation, and *transform* applies them. Here it is fitted on all 209\n",
+        "countries: clustering has no test set. In the check below it, `axis=0` takes the mean (or standard\n",
+        "deviation) down each column, one number per indicator."
+      ]
+    },
+    {
+      "cell_type": "code",
+      "execution_count": null,
+      "metadata": {
+        "id": "THx5il1S7qx7"
+      },
+      "outputs": [],
+      "source": [
+        "# GUIDED — run as-is\n",
+        "# Step 2, continued: every indicator rescaled to mean 0 and standard deviation 1\n",
+        "scaler = StandardScaler()\n",
+        "X_scaled = scaler.fit_transform(df[feature_names])\n",
+        "\n",
+        "print(f'Mean of each feature: {X_scaled.mean(axis=0).round(4)}')\n",
+        "print(f'Std of each feature:  {X_scaled.std(axis=0).round(4)}')\n",
+        "print(f'Shape of feature matrix: {X_scaled.shape}')"
+      ]
+    },
+    {
+      "cell_type": "markdown",
+      "metadata": {
+        "id": "0o0Wz_rI7qx8"
+      },
+      "source": [
+        "**Expected output:** ten means of `0.` (a `-0.` is a tiny negative number rounded to zero), ten\n",
+        "standard deviations of `1.`, and a shape of `(209, 10)`: 209 countries by 10 standardized\n",
+        "features. `X_scaled` is a NumPy array: the numbers only, without the column names."
+      ]
+    },
+    {
+      "cell_type": "markdown",
+      "metadata": {
+        "id": "htxn1Wjt7qx8"
+      },
+      "source": [
+        "## Part 3: Fit K-Means (K=4) and Visualize with PCA (GUIDED — 11 min)\n",
+        "\n",
+        "Step 3 fits K-Means with K=4 clusters (matching the World Bank's four income groups: Low,\n",
+        "Lower-Middle, Upper-Middle, High). K-Means places 4 centroids, assigns each country to its nearest\n",
+        "centroid, moves each centroid to the mean of its countries, and repeats until the centroids stop moving.\n",
+        "\n",
+        "- `init='k-means++'` chooses starting centroids that are spread apart.\n",
+        "- `n_init` is how many times K-Means starts again from new starting centroids, keeping the best\n",
+        "  run: the one with the lowest WCSS, the sum of squared distances from each country to its\n",
+        "  centroid. With `'k-means++'`, `'auto'` means one start.\n",
+        "- `random_state=42` fixes the random choice of starting centroids, so the clusters are the same\n",
+        "  every time you run it. With one start, another seed gives different clusters.\n",
+        "- `.fit_predict(X_scaled)` fits the model and gives back each row's cluster number, 0 to 3. The\n",
+        "  numbers are names only: cluster 3 is not \"more\" than cluster 0."
+      ]
+    },
+    {
+      "cell_type": "code",
+      "execution_count": null,
+      "metadata": {
+        "id": "zyVexdOn7qx8"
+      },
+      "outputs": [],
+      "source": [
+        "# GUIDED — run as-is\n",
+        "# Step 3: K-Means with K = 4, on the standardized indicators\n",
+        "kmeans = KMeans(n_clusters=4, init='k-means++', n_init='auto', random_state=42)\n",
+        "df['cluster'] = kmeans.fit_predict(X_scaled)\n",
+        "\n",
+        "print(df['cluster'].value_counts().sort_index())"
+      ]
+    },
+    {
+      "cell_type": "markdown",
+      "metadata": {
+        "id": "dPBryhou7qx8"
+      },
+      "source": [
+        "**Expected output:** clusters 0 to 3 hold 53, 11, 51 and 94 countries. The sizes are very unequal:\n",
+        "K-Means finds groups, not equal shares.\n",
+        "\n",
+        "Step 3, continued, describes each cluster by its averages. `df.groupby('cluster')[feature_names].mean()`\n",
+        "gives one row per cluster and the mean of each indicator among its countries, in the original\n",
+        "units; `.T` puts the indicators down the side. `kmeans.cluster_centers_` holds the centroids in\n",
+        "standardized units, and `scaler.inverse_transform` turns them back into the original units. The\n",
+        "next line prints the largest gap between a centroid and its cluster's mean. The last print counts,\n",
+        "for each cluster, the Gini values Step 1 filled with the median."
+      ]
+    },
+    {
+      "cell_type": "code",
+      "execution_count": null,
+      "metadata": {
+        "id": "vl-llTVG7qx9"
+      },
+      "outputs": [],
+      "source": [
+        "# GUIDED — run as-is\n",
+        "# Step 3, continued: each cluster's mean, and the centroids in the original units\n",
+        "cluster_means = df.groupby('cluster')[feature_names].mean()\n",
+        "print(cluster_means.T.round(1))\n",
+        "\n",
+        "centroids = scaler.inverse_transform(kmeans.cluster_centers_)\n",
+        "gap = np.abs(centroids - cluster_means.to_numpy()).max()    # .to_numpy(): the table's numbers as an array\n",
+        "print(f'\\nLargest gap between a centroid and its cluster mean: {gap:.6f}')\n",
+        "\n",
+        "# the sum of True/False values counts the Trues: filled-in Gini values per cluster\n",
+        "print('\\nGini values filled with the median, per cluster:')\n",
+        "print(df.groupby('cluster')['gini_index_imputed'].sum())"
+      ]
+    },
+    {
+      "cell_type": "markdown",
+      "metadata": {
+        "id": "QF4TDKHv7qx9"
+      },
+      "source": [
+        "**Expected output:** among other rows, average GDP per capita of 5,685.9, 10,964.2, 76,565.5 and\n",
+        "25,959.5 for clusters 0 to 3; life expectancy 65.6, 65.9, 81.3 and 75.1; infant mortality 38.6,\n",
+        "34.1, 5.0 and 12.0. The 11-country cluster stands out on unemployment (22.4%) and the Gini index\n",
+        "(47.7). Then a largest gap of `0.000000`, and filled-in Gini values of 5, 0, 17 and 16\n",
+        "for clusters 0 to 3: a third of the high-income cluster's Gini values are the median.\n",
+        "\n",
+        "That last line is the idea of the whole method: a centroid *is* the mean of its countries, on all\n",
+        "ten indicators at once. K-Means summarises each group by an average, so it inherits the average's\n",
+        "weakness: one extreme member pulls it.\n",
+        "\n",
+        "Step 3b draws the clusters. Ten dimensions cannot be plotted, so **PCA** finds the two directions\n",
+        "through the standardized data along which the countries are most spread out, and gives each\n",
+        "country a position on them. `PCA(n_components=2)` asks for two; `.fit_transform` gives back a\n",
+        "209 × 2 array; `.explained_variance_ratio_` is each direction's share of the total variance. In the\n",
+        "prints, `:.1%` shows a share as a percentage with one decimal. The chart draws one scatter per\n",
+        "cluster, so each gets its own colour and legend entry: `X_pca[mask, 0]` takes column 0 of the rows\n",
+        "where `mask` is True. PCA is only for the picture: K-Means used all ten indicators."
+      ]
+    },
+    {
+      "cell_type": "code",
+      "execution_count": null,
+      "metadata": {
+        "id": "Kl_txrOU7qx9"
+      },
+      "outputs": [],
+      "source": [
+        "# GUIDED — run as-is\n",
+        "# Step 3b: PCA projection to 2D, coloured by cluster\n",
+        "pca = PCA(n_components=2)\n",
+        "X_pca = pca.fit_transform(X_scaled)\n",
+        "\n",
+        "print(f'Variance explained by PC1: {pca.explained_variance_ratio_[0]:.1%}')\n",
+        "print(f'Variance explained by PC2: {pca.explained_variance_ratio_[1]:.1%}')\n",
+        "print(f'Total variance explained:  {sum(pca.explained_variance_ratio_):.1%}')\n",
+        "\n",
+        "fig, ax = plt.subplots(figsize=(9, 6))\n",
+        "for k in range(4):\n",
+        "    mask = df['cluster'] == k\n",
+        "    ax.scatter(X_pca[mask, 0], X_pca[mask, 1], label=f'Cluster {k}', alpha=0.7)\n",
+        "ax.set_xlabel(f'PC1 ({pca.explained_variance_ratio_[0]:.1%} of the variance)')\n",
+        "ax.set_ylabel(f'PC2 ({pca.explained_variance_ratio_[1]:.1%} of the variance)')\n",
+        "ax.set_title('K-Means clusters (K=4), drawn on the first two principal components')\n",
+        "ax.legend()\n",
+        "plt.tight_layout()\n",
+        "plt.show()"
+      ]
+    },
+    {
+      "cell_type": "markdown",
+      "metadata": {
+        "id": "0vlzuugg7qx-"
+      },
+      "source": [
+        "**Expected output:** PC1 41.9%, PC2 12.9%, 54.8% in total, and a scatter plot of four colours.\n",
+        "\n",
+        "The two axes keep 54.8% of the spread and leave out the rest, so two countries that look close on\n",
+        "the chart can be far apart in the ten dimensions K-Means used."
+      ]
+    },
+    {
+      "cell_type": "markdown",
+      "metadata": {
+        "id": "gDbvIJ7c7qx-"
+      },
+      "source": [
+        "### Interpretation Questions\n",
+        "\n",
+        "1. The smallest cluster has 11 countries, the largest 94. Each centroid is the mean of its members. Why would one extreme country move the 11-country cluster's centroid more than it would move the 94-country cluster's, and what does that mean for how far you trust a small cluster's profile?"
+      ]
+    },
+    {
+      "cell_type": "markdown",
+      "metadata": {
+        "id": "E7bH7ih-7qx-"
+      },
+      "source": [
+        "One country makes up 1/11 of the small cluster but only 1/94 of the large one. If the same country has an extreme value, it moves the small cluster's average about 8.5 times as much. I would be more careful about using the small cluster's profile to describe every country in it."
+      ]
+    },
+    {
+      "cell_type": "markdown",
+      "metadata": {
+        "id": "8OKHJn4k7qx-"
+      },
+      "source": [
+        "## Part 4: Elbow Plot + Silhouette Analysis (GUIDED — 9 min)\n",
+        "\n",
+        "How do we know K=4 is the right number of clusters? Step 4 fits K-Means again for every K from 2\n",
+        "to 10, with Step 3's settings, and records two measures for each.\n",
+        "\n",
+        "1. **WCSS**, the within-cluster sum of squares, `km.inertia_`: each country's squared distance to\n",
+        "   its own centroid, added up. It always falls as K grows, so the **elbow method** looks for the K\n",
+        "   after which it falls more slowly.\n",
+        "2. **The silhouette.** For one country, *a* is its average distance to the other countries in its\n",
+        "   own cluster and *b* its average distance to the countries of the nearest other cluster; its\n",
+        "   silhouette is (*b* − *a*) / max(*a*, *b*), from −1 to 1. Near 1, it sits deep inside its\n",
+        "   cluster; near 0, on a border. `silhouette_score(X, labels)` averages it over every country.\n",
+        "   Higher is better.\n",
+        "\n",
+        "`.append` adds one number to the end of a list. `zip(K_range, wcss_list, sil_list)` walks through\n",
+        "the three side by side, one K at a time. In the print, `{k:<3}` left-aligns K in 3 characters and\n",
+        "`{w:>10.1f}` right-aligns the WCSS in 10, with one decimal, so the columns line up. After the loop,\n",
+        "`np.argmax(sil_list)` is the position of the highest silhouette, and `list(K_range)[...]` turns\n",
+        "that position into a K."
+      ]
+    },
+    {
+      "cell_type": "code",
+      "execution_count": null,
+      "metadata": {
+        "id": "vvQBSybM7qx_"
+      },
+      "outputs": [],
+      "source": [
+        "# GUIDED — run as-is\n",
+        "# Step 4: WCSS and silhouette for K = 2 to 10\n",
+        "K_range = range(2, 11)\n",
+        "wcss_list = []\n",
+        "sil_list = []\n",
+        "for k in K_range:\n",
+        "    km = KMeans(n_clusters=k, init='k-means++', n_init='auto', random_state=42)\n",
+        "    labels = km.fit_predict(X_scaled)\n",
+        "    wcss_list.append(km.inertia_)\n",
+        "    sil_list.append(silhouette_score(X_scaled, labels))     # on the same standardized data\n",
+        "\n",
+        "print('K  | WCSS       | Silhouette')\n",
+        "print('---|------------|-----------')\n",
+        "for k, w, s in zip(K_range, wcss_list, sil_list):\n",
+        "    print(f'{k:<3}| {w:>10.1f} | {s:.4f}')\n",
+        "\n",
+        "best_k = list(K_range)[np.argmax(sil_list)]\n",
+        "print(f'\\nBest K by silhouette score: {best_k}')"
+      ]
+    },
+    {
+      "cell_type": "markdown",
+      "metadata": {
+        "id": "2d700djQ7qx_"
+      },
+      "source": [
+        "**Expected output:**\n",
+        "\n",
+        "| K | WCSS | Silhouette |\n",
+        "|---|---|---|\n",
+        "| 2 | 1488.3 | 0.2729 |\n",
+        "| 3 | 1293.2 | 0.1895 |\n",
+        "| 4 | 1152.5 | 0.2065 |\n",
+        "| 5 | 1078.8 | 0.1589 |\n",
+        "| 6 | 1014.6 | 0.1646 |\n",
+        "| 7 | 920.8 | 0.1640 |\n",
+        "| 8 | 852.3 | 0.1765 |\n",
+        "| 9 | 799.2 | 0.1668 |\n",
+        "| 10 | 732.1 | 0.1792 |\n",
+        "\n",
+        "and `Best K by silhouette score: 2`. The AI-Assisted Expansion asks you to reproduce the silhouette\n",
+        "column and this choice with a function written by AI.\n",
+        "\n",
+        "Step 4, continued, draws both columns. `'o-'` draws dots joined by lines. The elbow chart has no\n",
+        "sharp elbow: WCSS falls from 1488 to 732, its biggest drop, 13%, from K=2 to 3, then 11% from 3\n",
+        "to 4. After K=4 each drop is 6-9%, and they do not shrink steadily: 6 to 7 (9%) is a bigger drop\n",
+        "than 4 to 5 or 5 to 6 (6% each). The silhouette often peaks at K=2 when the data lies mostly along one\n",
+        "long direction, as here (PC1 holds 41.9% of the variance): the best two-way cut is richer against\n",
+        "poorer. At K=2 that is 86 countries averaging about $8,800 of GDP per capita against 123\n",
+        "averaging about $48,900.\n",
+        "\n",
+        "K=2 wins from almost any starting centroids. K=4's lead over K=3 here (0.2065 against 0.1895)\n",
+        "does not: it belongs to this one start with `random_state=42`. With other seeds the best K from\n",
+        "3 to 10 is often 3, sometimes 5 or more, and with `n_init=10` (the best of ten starts, same seed)\n",
+        "it is 5. Keep that in mind when you answer the question below."
+      ]
+    },
+    {
+      "cell_type": "code",
+      "execution_count": null,
+      "metadata": {
+        "id": "ilGTNWRj7qx_"
+      },
+      "outputs": [],
+      "source": [
+        "# GUIDED — run as-is\n",
+        "# Step 4, continued: the elbow chart and the silhouette chart\n",
+        "fig, axes = plt.subplots(1, 2, figsize=(12, 4.5))\n",
+        "\n",
+        "axes[0].plot(K_range, wcss_list, 'o-')\n",
+        "axes[0].set_xlabel('Number of clusters (K)')\n",
+        "axes[0].set_ylabel('Within-cluster sum of squares (WCSS)')\n",
+        "axes[0].set_title('Elbow method')\n",
+        "\n",
+        "axes[1].plot(K_range, sil_list, 'o-', color='green')\n",
+        "axes[1].set_xlabel('Number of clusters (K)')\n",
+        "axes[1].set_ylabel('Mean silhouette score')\n",
+        "axes[1].set_title('Silhouette analysis')\n",
+        "\n",
+        "plt.tight_layout()\n",
+        "plt.show()"
+      ]
+    },
+    {
+      "cell_type": "markdown",
+      "metadata": {
+        "id": "fiJg5gqT7qx_"
+      },
+      "source": [
+        "### Interpretation Questions\n",
+        "\n",
+        "1. Which K would you report for these countries, the silhouette's 2 or Step 3's 4, and why? What does the highest silhouette in the table, 0.27, far below 1, say about how separate the groups are?"
+      ]
+    },
+    {
+      "cell_type": "markdown",
+      "metadata": {
+        "id": "hbjVyF-17qyA"
+      },
+      "source": [
+        "I would report K=2 because it has the highest silhouette (0.2729 in the lab's reference table). K=4 gives more detail, but its score is lower (0.2065), and the elbow is not very clear. A score of about 0.27 means the groups overlap quite a bit, so I would not treat them as sharply separated. The choice of starting centroids also matters."
+      ]
+    },
+    {
+      "cell_type": "markdown",
+      "metadata": {
+        "id": "wXznVbPi7qyA"
+      },
+      "source": [
+        "## Part 5: Compare Clusters to World Bank Income Groups (GUIDED — 8 min)\n",
+        "\n",
+        "The World Bank classifies economies into four income groups by one number, GNI per capita, with\n",
+        "fixed thresholds:\n",
+        "- **L** = Low income\n",
+        "- **LM** = Lower-middle income\n",
+        "- **UM** = Upper-middle income\n",
+        "- **H** = High income\n",
+        "\n",
+        "Each group is set by where a country's GNI per capita falls against those fixed lines, one\n",
+        "number; each K-Means cluster is set by distance across all ten indicators. How far do the two\n",
+        "agree? Step 5 reads each country's group from the file's `income_level` column, which holds a code\n",
+        "such as `'HIC'`. `.map(dictionary)` replaces each code by what the dictionary gives for it, and a\n",
+        "code the dictionary lacks becomes blank, so `.fillna('Unknown')` labels it. `pd.crosstab(rows, columns,\n",
+        "margins=True)` counts the countries in each pair of cluster and group, with `All` totals."
+      ]
+    },
+    {
+      "cell_type": "code",
+      "execution_count": null,
+      "metadata": {
+        "id": "0jhwH5SU7qyA"
+      },
+      "outputs": [],
+      "source": [
+        "# GUIDED — run as-is\n",
+        "# Step 5: cross-tabulate clusters against World Bank income groups\n",
+        "income_map = {'LIC': 'Low', 'LMC': 'Lower-Middle', 'UMC': 'Upper-Middle', 'HIC': 'High'}\n",
+        "df['wb_income'] = df['income_level'].map(income_map).fillna('Unknown')\n",
+        "\n",
+        "df_compare = df[df['wb_income'] != 'Unknown']      # an economy with no group has nothing to compare\n",
+        "ct = pd.crosstab(df_compare['cluster'], df_compare['wb_income'], margins=True)\n",
+        "print(ct)"
+      ]
+    },
+    {
+      "cell_type": "markdown",
+      "metadata": {
+        "id": "vza_Ewdw7qyA"
+      },
+      "source": [
+        "**Expected output:**\n",
+        "\n",
+        "```\n",
+        "wb_income  High  Low  Lower-Middle  Upper-Middle  All\n",
+        "cluster\n",
+        "0             1   24            23             5   53\n",
+        "1             0    0             8             3   11\n",
+        "2            50    0             0             1   51\n",
+        "3            27    1            16            50   94\n",
+        "All          78   25            47            59  209\n",
+        "```\n",
+        "\n",
+        "Every one of the 209 countries has an income group, so none is dropped. Perfect agreement would put\n",
+        "each cluster's countries in one column.\n",
+        "\n",
+        "Step 5, continued, lists the 27 High-income economies in cluster 3, the 94-country cluster, with\n",
+        "how many of their ten indicators Step 1 filled with the median (the `_imputed` columns). `&` keeps\n",
+        "a row only when both conditions are True. `.sum(axis=1)` adds across each row, and a True counts\n",
+        "as 1. `.assign(filled=n_filled)` adds that count as a column, for the print only: `df` is not\n",
+        "changed."
+      ]
+    },
+    {
+      "cell_type": "code",
+      "execution_count": null,
+      "metadata": {
+        "id": "-iKHvyFq7qyB"
+      },
+      "outputs": [],
+      "source": [
+        "# GUIDED — run as-is\n",
+        "# Step 5, continued: the High-income economies in cluster 3, and how many of their values were filled\n",
+        "imputed_cols = [f + '_imputed' for f in feature_names]\n",
+        "high_in_3 = df[(df['cluster'] == 3) & (df['wb_income'] == 'High')]\n",
+        "n_filled = high_in_3[imputed_cols].sum(axis=1)          # indicators filled with the median, per economy\n",
+        "\n",
+        "print(high_in_3.assign(filled=n_filled)\n",
+        "      [['Country', 'filled', 'gdp_per_capita_ppp', 'life_expectancy', 'internet_users_pct']]\n",
+        "      .sort_values('filled', ascending=False).round(1).to_string())\n",
+        "\n",
+        "print(f'\\n{(n_filled > 0).sum()} of {len(high_in_3)} have at least one value filled with the median; '\n",
+        "      f'{(n_filled >= 3).sum()} have three or more.')\n",
+        "gdp_filled = high_in_3.loc[high_in_3['gdp_per_capita_ppp_imputed'], 'Country']\n",
+        "print(f'GDP per capita filled with the median ({df[\"gdp_per_capita_ppp\"].median():,.0f}): {list(gdp_filled)}')\n",
+        "print(f'Values filled per economy: {n_filled.mean():.2f} for these {len(high_in_3)}, '\n",
+        "      f'{df[imputed_cols].sum(axis=1).mean():.2f} for all {len(df)}.')"
+      ]
+    },
+    {
+      "cell_type": "markdown",
+      "metadata": {
+        "id": "jgADYzjI7qyB"
+      },
+      "source": [
+        "**Expected output:** a table of the 27 economies, then: 15 of the 27 have at least one value\n",
+        "filled with the median, and 9 have three or more. Four, British Virgin Islands, French Polynesia,\n",
+        "Guam and New Caledonia, have GDP per capita filled with the median, 21,040, close to cluster 3's\n",
+        "average of 25,959.5. Values filled per economy: 1.37 for these 27, against 0.53 for all 209.\n",
+        "(`Naoero` is the World Bank's name for Nauru. Turks and Caicos Islands' internet share of 0.0% is\n",
+        "an old value, of the kind Part 1 describes.)"
+      ]
+    },
+    {
+      "cell_type": "markdown",
+      "metadata": {
+        "id": "lCwwQhCi7qyB"
+      },
+      "source": [
+        "### Interpretation Questions\n",
+        "\n",
+        "1. The 94-country middle-income cluster mixes 27 High-income economies with 50 Upper-Middle ones, and Step 5, continued, lists them. What kinds of economy clear the World Bank's High-income line on GNI per capita yet look upper-middle on the other indicators? Which of the 27 may be in this cluster partly because Step 1 filled their missing values with the median, and why would filling put them here? If you were deciding which countries may borrow on concessional terms, which of the two classifications would you use, and why?"
+      ]
+    },
+    {
+      "cell_type": "markdown",
+      "metadata": {
+        "id": "1EcpeNd17qyB"
+      },
+      "source": [
+        "Some small island economies or territories have high GNI per person but look more middle-income on other indicators. British Virgin Islands, French Polynesia, Guam and New Caledonia are examples where the lab's reference output says GDP per person was filled with the median ($21,040). That is close to cluster 3's average, so filling missing values can pull them toward this group. For concessional lending I would start with the World Bank's official classification rather than the clusters because it has consistent income thresholds. I would also check actual lending eligibility and other conditions, since the income group alone does not decide eligibility."
+      ]
+    },
+    {
+      "cell_type": "markdown",
+      "metadata": {
+        "id": "FAapWFnq7qyC"
+      },
+      "source": [
+        "---\n",
+        "\n",
+        "## AI-Assisted Expansion: choosing K by silhouette, your prompt, checked by you\n",
+        "\n",
+        "Step 4 tried nine values of K and kept the one with the highest silhouette. A function that does\n",
+        "that for any table of features is something you would reuse in every clustering project, and it is\n",
+        "quick for AI to write. It also makes every choice your prompt leaves out, and on this data most of\n",
+        "those choices change the numbers. As in Labs 16 and 19, no prompt is given: you write it.\n",
+        "\n",
+        "**The target.** Run on `df` with `feature_names`, for K from 2 to 10, your function must reproduce\n",
+        "Step 4: all nine silhouettes, from **0.2729 at K = 2** to **0.1792 at K = 10**, and the choice\n",
+        "**K = 2**. Asked for K from 3 to 10 only, it must choose **K = 4**, Step 3's K, with the same\n",
+        "silhouettes. (The check reads these numbers from your own Step 4, not from this text.) K = 4\n",
+        "belongs to Step 3's one start with seed 42, not to the data: with `n_init=10` the same function\n",
+        "chooses 5 (Part 4 says more). The target asks for Step 3's settings so that the check can tell a\n",
+        "function that does what you asked from one that does something else.\n",
+        "\n",
+        "**What the check calls.** `choose_k(data, columns, k_values)`: `data`, a DataFrame with one row\n",
+        "per country and the raw, unstandardized values; `columns`, a list of the column names to cluster\n",
+        "on; and `k_values`, a list of whole numbers. It gives back two things: the chosen K, as a whole\n",
+        "number (`2`, not `2.0`), then a pandas DataFrame with one row per K and columns named `k` and\n",
+        "`silhouette`. (The check also accepts `n_clusters` for `k`, and any column name containing\n",
+        "\"silhouette\", such as `Silhouette Score`.) The check runs it on a copy\n",
+        "of `df`, which by now also holds the `Country` names, the `aggregate` and `income_level` columns,\n",
+        "the `_imputed` flags and the `cluster` and `wb_income` columns, with `feature_names`, for K = 2 to 10 and for K = 3 to 10. While it runs, the\n",
+        "check hides the lab's own variables (`df`, `X_scaled`, `scaler`, `sil_list`, ...), so the\n",
+        "function must work from its arguments alone.\n",
+        "\n",
+        "**What a good prompt states.** Parts 2-4 and the paragraph above hold every answer.\n",
+        "- the function's name, its arguments in order and their types, and what it gives back, with the\n",
+        "  table's column names;\n",
+        "- the data: what one row is, that it arrives unstandardized, that it holds other columns too, and\n",
+        "  which ones to cluster on;\n",
+        "- the scaling: which scaler, and which rows it is fitted on;\n",
+        "- the values of K to try: where they come from;\n",
+        "- the K-Means settings that change the numbers: the initialization, `n_init` and `random_state`;\n",
+        "- the score: which one, and on which version of the data it is computed;\n",
+        "- how K is chosen from the scores;\n",
+        "- what to leave out (example data, downloads, charts), and a comment on each line.\n",
+        "\n",
+        "**What to do**\n",
+        "1. Write your round 1 prompt in the cell below and send it, exactly as written, to Claude\n",
+        "   ([claude.northeastern.edu](https://claude.northeastern.edu)) or ChatGPT, in a new chat.\n",
+        "2. Read the reply before you run anything. Paste only the function into the round 1 cell, and run\n",
+        "   the check below it.\n",
+        "3. If a line says `NO`, find the choice in the function that caused it, state that choice in a\n",
+        "   round 2 prompt, and paste and check the new function in the round 2 cells. A third round goes\n",
+        "   over round 2's function. Stop when every line says `yes` and you can explain each line, or when\n",
+        "   you decide to stop.\n",
+        "4. If everything says `yes` in round 1, skip rounds 2 and 3. Instead, in Question 1, name a\n",
+        "   choice the AI made that your prompt never stated, and write the line you would add to your\n",
+        "   prompt to state it. In the log, write \"not needed\" in round 2's row.\n",
+        "5. Fill in the checking log and answer the two questions. Those and your prompts are graded, not\n",
+        "   the code.\n",
+        "\n",
+        "**Reading the check.** For each range of K it prints the chosen K beside Step 4's, whether the\n",
+        "AI's table has the K values asked for, and then one line per K: Step 4's silhouette, the AI's,\n",
+        "`same?`, and the % apart. Your numbers and the AI's come from the same data in the same session,\n",
+        "so a correct function agrees in every printed digit, whether it gets the rows as a DataFrame or an\n",
+        "array. There is no allowed gap. Two numbers can look the same to four decimals and still say `NO`:\n",
+        "read the \"% apart\" column.\n",
+        "\n",
+        "A `NO` means different from Step 4, not worse. With one start (`n_init='auto'`), the clusters\n",
+        "depend on where K-Means happened to start; an AI that writes `n_init=10` keeps the best of ten\n",
+        "starts, which is arguably the better setting. Its K = 2 line agrees, but every silhouette from\n",
+        "K = 3 on says `NO`, and for K from 3 to 10 it chooses 5, not 4. If that happens, say in your log\n",
+        "which setting you would keep, and why.\n",
+        "\n",
+        "Keep the function's name and argument order. If the AI also wrote example data, downloaded the\n",
+        "data again or called its own function, leave that out: it can replace the lab's."
+      ]
+    },
+    {
+      "cell_type": "code",
+      "execution_count": null,
+      "metadata": {
+        "id": "F0dO9uYZ7qyC"
+      },
+      "outputs": [],
+      "source": [
+        "# GUIDED — run as-is (you need not follow this code; the cells below use it)\n",
+        "# The check, as a function: the cells below run it once for each round.\n",
+        "# It saves the lab's data, model and Step 4's numbers now, before anything is pasted.\n",
+        "saved_df, saved_names = df.copy(), list(feature_names)\n",
+        "saved_X, saved_sil, saved_best = X_scaled.copy(), list(sil_list), best_k\n",
+        "saved_labels, saved_centers = kmeans.labels_.copy(), kmeans.cluster_centers_.copy()\n",
+        "saved_mean, saved_scale = scaler.mean_.copy(), scaler.scale_.copy()\n",
+        "step4 = dict(zip(K_range, saved_sil))          # Step 4's silhouette for each K\n",
+        "\n",
+        "# the lab's own variables, hidden while the AI's function runs\n",
+        "LAB_NAMES = ['df', 'feature_names', 'X_scaled', 'scaler', 'kmeans', 'km', 'labels', 'K_range',\n",
+        "             'sil_list', 'wcss_list', 'best_k', 'pca', 'X_pca', 'df_compare', 'cluster_means',\n",
+        "             'centroids', 'indicators']\n",
+        "\n",
+        "\n",
+        "def lab_data_unchanged():\n",
+        "    \"\"\"True if df, X_scaled, kmeans, scaler and Step 4's numbers still hold what the lab made.\"\"\"\n",
+        "    # it compares numbers, not objects, so rerunning a guided cell, which makes the same numbers, is fine\n",
+        "    # try runs the lines under it; if they raise an error (say df is gone), except runs instead\n",
+        "    try:\n",
+        "        return bool(df.equals(saved_df) and feature_names == saved_names\n",
+        "                    and np.array_equal(X_scaled, saved_X)\n",
+        "                    and np.allclose(sil_list, saved_sil, rtol=1e-9, atol=0) and best_k == saved_best\n",
+        "                    and np.array_equal(kmeans.labels_, saved_labels)\n",
+        "                    and np.allclose(kmeans.cluster_centers_, saved_centers, rtol=1e-9, atol=1e-12)\n",
+        "                    and np.allclose(scaler.mean_, saved_mean, rtol=1e-12, atol=0)\n",
+        "                    and np.allclose(scaler.scale_, saved_scale, rtol=1e-12, atol=0))\n",
+        "    except Exception:\n",
+        "        return False\n",
+        "\n",
+        "\n",
+        "def show_pair(label, mine, ai):\n",
+        "    \"\"\"One line: your number, the AI's, whether they agree, and how far apart they are.\"\"\"\n",
+        "    # rtol=1e-9: equal to about 9 significant digits, so only rounding inside the computer passes\n",
+        "    same = \"yes\" if np.isclose(mine, ai, rtol=1e-9, atol=0) else \"NO\"\n",
+        "    pct = 100 * (ai - mine) / abs(mine)\n",
+        "    # a gap under 1%: sign and 2 significant digits, so a tiny one prints like +9.6e-06;\n",
+        "    # otherwise a whole number with its sign, like -20\n",
+        "    apart = f\"{pct:+.2g}\" if abs(pct) < 1 else f\"{pct:+.0f}\"\n",
+        "    print(f\"  {label:<20}{mine:>10.4f}{ai:>10.4f}{same:>7}{apart:>11}%\")\n",
+        "\n",
+        "\n",
+        "def describe(value):\n",
+        "    \"\"\"What the function gave back, in a few words.\"\"\"\n",
+        "    if isinstance(value, (tuple, list)):\n",
+        "        return f\"a {type(value).__name__} of {len(value)}: \" + \", \".join(type(v).__name__ for v in value)\n",
+        "    if isinstance(value, (int, float, np.number)):\n",
+        "        return f\"one number, {value}\"\n",
+        "    return f\"a {type(value).__name__}\"\n",
+        "\n",
+        "\n",
+        "def tidy(name):\n",
+        "    \"\"\"A column name in lower case, with spaces and dashes as _: 'Silhouette Score' -> 'silhouette_score'.\"\"\"\n",
+        "    return str(name).strip().lower().replace(\" \", \"_\").replace(\"-\", \"_\")\n",
+        "\n",
+        "\n",
+        "def as_table(table):\n",
+        "    \"\"\"The table with k as a column and the score named silhouette, or None.\"\"\"\n",
+        "    k_names = (\"k\", \"n_clusters\", \"num_clusters\")        # names the check accepts for K\n",
+        "    table = table.rename(columns=tidy)\n",
+        "    if not any(c in k_names for c in table.columns) and tidy(table.index.name) in k_names:\n",
+        "        table = table.reset_index().rename(columns=tidy)\n",
+        "    ks = [c for c in k_names if c in table.columns]\n",
+        "    score = ([c for c in table.columns if c == \"silhouette\"]\n",
+        "             or [c for c in table.columns if \"silhouette\" in c])\n",
+        "    if not ks or not score:\n",
+        "        return None\n",
+        "    return table.rename(columns={ks[0]: \"k\", score[0]: \"silhouette\"})\n",
+        "\n",
+        "\n",
+        "def check_choose_k(fn):\n",
+        "    \"\"\"Run the AI's choose_k on a copy of df, for K = 2-10 and K = 3-10, beside Step 4.\"\"\"\n",
+        "    if not lab_data_unchanged():\n",
+        "        print(\"df, X_scaled, kmeans, scaler or Step 4's numbers no longer hold what Parts 1-4 made: \"\n",
+        "              \"code run since the check's setup cell changed them. That is pasted code that went beyond \"\n",
+        "              \"the function (example data, or a call that refits a model), or Challenge code that reuses \"\n",
+        "              \"these names. Paste only the function, give the Challenge's variables new names, then \"\n",
+        "              \"rerun the notebook from the top.\")\n",
+        "        return\n",
+        "    # callable(x) is True when x is a function that can be called\n",
+        "    if not callable(fn):\n",
+        "        print(\"choose_k should be a function. Paste the function the AI wrote.\")\n",
+        "        return\n",
+        "    notebook = globals()          # every name defined so far in this notebook\n",
+        "    for k_values in (list(range(2, 11)), list(range(3, 11))):\n",
+        "        mine_k = max(k_values, key=lambda k: step4[k])      # Step 4's best K in this range\n",
+        "        hidden = {name: notebook.pop(name) for name in LAB_NAMES if name in notebook}\n",
+        "        try:\n",
+        "            # a copy of the data, so the function cannot change the lab's\n",
+        "            result = fn(saved_df.copy(), list(saved_names), list(k_values))\n",
+        "        except Exception as err:\n",
+        "            print(f\"With K from {k_values[0]} to {k_values[-1]}, the AI's function stopped with an \"\n",
+        "                  f\"error. {type(err).__name__}: {err}\")\n",
+        "            return\n",
+        "        finally:\n",
+        "            notebook.update(hidden)               # the lab's variables come back\n",
+        "        parts = list(result) if isinstance(result, (tuple, list)) else [result]\n",
+        "        ai_ks = [p for p in parts if isinstance(p, (int, np.integer)) and not isinstance(p, bool)]\n",
+        "        float_ks = [p for p in parts if isinstance(p, (float, np.floating))]\n",
+        "        frames = [p for p in parts if isinstance(p, pd.DataFrame)]\n",
+        "        table = as_table(frames[0]) if frames else None\n",
+        "\n",
+        "        print(f\"\\nK from {k_values[0]} to {k_values[-1]}\")\n",
+        "        print(f\"  {'':<20}{'Step 4':>10}{'AI':>10}{'same?':>7}{'% apart':>12}\")\n",
+        "        if ai_ks:\n",
+        "            print(f\"  {'chosen K':<20}{mine_k:>10}{int(ai_ks[0]):>10}\"\n",
+        "                  f\"{'yes' if ai_ks[0] == mine_k else 'NO':>7}\")\n",
+        "        if not ai_ks and float_ks:\n",
+        "            print(f\"  The chosen K came back as a float, {float(float_ks[0])}. K must be a whole \"\n",
+        "                  \"number: wrap it in int(), as in int(best_k).\")\n",
+        "            if table is not None:\n",
+        "                return\n",
+        "        if frames and table is None:\n",
+        "            print(f\"  choose_k gave back a table with the columns {list(frames[0].columns)}.\")\n",
+        "        elif not ai_ks and not float_ks:\n",
+        "            print(f\"  choose_k gave back {describe(result)}.\")\n",
+        "        if not ai_ks or table is None:\n",
+        "            print(\"  The check needs two things: the chosen K, a whole number, then a DataFrame with a \"\n",
+        "                  \"column named k (or n_clusters) and one whose name contains silhouette.\")\n",
+        "            return\n",
+        "        try:\n",
+        "            table_ks = sorted(int(v) for v in table[\"k\"])\n",
+        "        except Exception:\n",
+        "            print(\"  The table's k column should hold whole numbers.\")\n",
+        "            return\n",
+        "        print(f\"  K values in the AI's table: {table_ks}   \"\n",
+        "              f\"same as asked? {'yes' if table_ks == k_values else 'NO'}\")\n",
+        "        for k in k_values:\n",
+        "            rows = table[table[\"k\"] == k]\n",
+        "            if rows.empty:\n",
+        "                print(f\"  {'silhouette, K = ' + str(k):<20}{step4[k]:>10.4f}{'missing':>10}\")\n",
+        "                continue\n",
+        "            try:\n",
+        "                ai_value = float(rows[\"silhouette\"].iloc[0])\n",
+        "            except Exception:\n",
+        "                print(f\"  {'silhouette, K = ' + str(k):<20}{step4[k]:>10.4f}   not a number\")\n",
+        "                continue\n",
+        "            show_pair(f\"silhouette, K = {k}\", step4[k], ai_value)\n",
+        "    print(\"\\nIf a line says NO, find out why before you trust the function.\")"
+      ]
+    },
+    {
+      "cell_type": "markdown",
+      "metadata": {
+        "id": "3m-WjTWf7qyD"
+      },
+      "source": [
+        "**Your prompt, round 1.** Write it here, then send it exactly as written.\n",
+        "\n",
+        "*Your prompt here:*\n",
+        "\n",
+        "**To complete:** write and send your own prompt here, then use the response in the next cell. The function currently in the next cell is a worked example, not a record of your prompt."
+      ]
+    },
+    {
+      "cell_type": "code",
+      "execution_count": null,
+      "metadata": {
+        "id": "TCZl8sje7qyD"
+      },
+      "outputs": [],
+      "source": [
+        "def choose_k(data, columns, k_values):\n",
+        "    # Scale only the selected columns using all rows.\n",
+        "    X = StandardScaler().fit_transform(data[columns])\n",
+        "    scores = []  # Store one result for each K.\n",
+        "    for k in k_values:\n",
+        "        # Use the same settings as Step 4.\n",
+        "        model = KMeans(n_clusters=k, init='k-means++', n_init='auto', random_state=42)\n",
+        "        labels = model.fit_predict(X)  # Assign each row to a cluster.\n",
+        "        score = silhouette_score(X, labels)  # Score the standardized data.\n",
+        "        scores.append({'k': k, 'silhouette': score})\n",
+        "    table = pd.DataFrame(scores)  # Turn the results into a table.\n",
+        "    chosen_k = int(table.loc[table['silhouette'].idxmax(), 'k'])  # Highest score.\n",
+        "    return chosen_k, table\n"
+      ]
+    },
+    {
+      "cell_type": "code",
+      "execution_count": null,
+      "metadata": {
+        "id": "5bgGjeja7qyE"
+      },
+      "outputs": [],
+      "source": [
+        "# CHECK — round 1\n",
+        "# To rerun this check, rerun the round 1 paste cell first: it checks whatever was pasted last\n",
+        "# globals() holds every name defined so far in this notebook\n",
+        "if \"choose_k\" not in globals():\n",
+        "    print(\"Paste the AI's choose_k function in the cell above first, keeping that name, \"\n",
+        "          \"and run that cell.\")\n",
+        "else:\n",
+        "    choose_k_r1 = choose_k      # kept, so the round 2 check can tell the two apart\n",
+        "    check_choose_k(choose_k_r1)"
+      ]
+    },
+    {
+      "cell_type": "markdown",
+      "metadata": {
+        "id": "qIqPYseI7qyE"
+      },
+      "source": [
+        "**Your prompt, round 2** (and round 3 under it, if you need one). Keep what worked in round 1,\n",
+        "and state what the AI had to choose on its own.\n",
+        "\n",
+        "*Your prompt here:*"
+      ]
+    },
+    {
+      "cell_type": "code",
+      "execution_count": null,
+      "metadata": {
+        "id": "f4uK8RpY7qyE"
+      },
+      "outputs": [],
+      "source": [
+        "# Paste the choose_k function from round 2 here, then run the check below.\n",
+        "# Paste only the function: if the AI also wrote example data or a call to it, leave that out."
+      ]
+    },
+    {
+      "cell_type": "code",
+      "execution_count": null,
+      "metadata": {
+        "id": "L3SSNht-7qyE"
+      },
+      "outputs": [],
+      "source": [
+        "# CHECK — round 2 (and round 3)\n",
+        "# \"is\" asks whether two names hold the very same function: if so, nothing new was pasted\n",
+        "if \"choose_k\" not in globals() or choose_k is globals().get(\"choose_k_r1\"):\n",
+        "    print(\"Paste the AI's round 2 choose_k function in the cell above first, \"\n",
+        "          \"keeping that name, and run that cell.\")\n",
+        "else:\n",
+        "    check_choose_k(choose_k)"
+      ]
+    },
+    {
+      "cell_type": "markdown",
+      "metadata": {
+        "id": "VI-TVZO07qyF"
+      },
+      "source": [
+        "### Checking log\n",
+        "\n",
+        "This is graded, with your prompts and the two answers below. One row per round (a third round,\n",
+        "if any, goes in round 2's row): what you checked, how you checked it, and what you found. A row\n",
+        "that names the line that differed, how far apart it was, and the line of the AI's code\n",
+        "responsible earns credit; \"it worked\" does not. If every line said `yes`, round 1's row names the\n",
+        "lines you compared and their % apart, and one change you tried: in a new cell, copy the function\n",
+        "under another name, change one setting (`n_init`, the seed, the scaler), run `check_choose_k` on\n",
+        "the copy, and say which lines moved and how far.\n",
+        "\n",
+        "| Round | What I checked | How | What I found |\n",
+        "|---|---|---|---|\n",
+        "| 1 |  |  |  |\n",
+        "| 2 (write \"not needed\" if round 1 was all yes) |  |  |  |\n",
+        "\n",
+        "**In your own words.** Quote the lines of your final function that standardize the data, fit\n",
+        "K-Means and score it, and explain in 2-3 sentences what they do and why they give Step 4's\n",
+        "numbers.\n",
+        "\n",
+        "*Your explanation here:*\n",
+        "\n",
+        "### Questions\n",
+        "\n",
+        "1. **Critique.** Name one choice the AI made that your prompt never stated, quote the line where it makes it, and say whether you would keep it and why. (A choice that caused a `NO` counts. If everything said `yes` in round 1, name such a choice and write the prompt line that would state it; then name a line that would give wrong numbers or break on other data: for example two values of K with the same silhouette (which one is chosen?), data with a blank in it, a column of text among `columns`, K = 1, or a bare 4 instead of a list.)\n",
+        "2. **Judgment: where you stopped.** Which round did you stop at, and why do you, or do you not, trust that function to choose K on data the check has never seen? Then: when would you ask AI to write a loop like this, and when would you write it yourself?\n",
+        "\n",
+        "*Your answers here:*\n",
+        "\n",
+        "1.\n",
+        "2.\n",
+        "\n",
+        "**To complete after running the official check:** record the actual comparison results for both K ranges. If all lines agree, test a copy with a different `n_init`, record the observed changes, and complete the critique and judgment in your own words. Do not enter reference values as observed results."
+      ]
+    },
+    {
+      "cell_type": "markdown",
+      "metadata": {
+        "id": "jzwXC83M7qyF"
+      },
+      "source": [
+        "---\n",
+        "\n",
+        "## Part 6: Peer Programming — Cluster Debate (Extension — 15 min)\n",
+        "\n",
+        "Optional. Work with a partner. One person fits **K=3**, the other **K=5**, by changing `K_debate`\n",
+        "in the cell below. It draws your clusters on Step 3b's two principal components and prints each\n",
+        "cluster's size and three of its averages. Then debate:\n",
+        "\n",
+        "1. Which value of K produces more **interpretable** clusters?\n",
+        "2. Can you name each cluster with an economically meaningful label?\n",
+        "3. Which cluster assignment would you use if advising the World Bank?"
+      ]
+    },
+    {
+      "cell_type": "code",
+      "execution_count": null,
+      "metadata": {
+        "id": "8igrxp_E7qyF"
+      },
+      "outputs": [],
+      "source": [
+        "# GUIDED — run as-is (optional); Partner B changes K_debate to 5\n",
+        "# Part 6: K-Means with K = 3 or 5 on the ten standardized indicators, drawn on Step 3b's two components\n",
+        "K_debate = 3\n",
+        "\n",
+        "km_debate = KMeans(n_clusters=K_debate, init='k-means++', n_init='auto', random_state=42)\n",
+        "debate_labels = km_debate.fit_predict(X_scaled)\n",
+        "\n",
+        "fig, ax = plt.subplots(figsize=(9, 6))\n",
+        "for k in range(K_debate):\n",
+        "    mask = debate_labels == k\n",
+        "    ax.scatter(X_pca[mask, 0], X_pca[mask, 1], label=f'Cluster {k}', alpha=0.7)\n",
+        "ax.set_xlabel('PC1')\n",
+        "ax.set_ylabel('PC2')\n",
+        "ax.set_title(f'K-Means with K={K_debate}')\n",
+        "ax.legend()\n",
+        "plt.tight_layout()\n",
+        "plt.show()\n",
+        "\n",
+        "print(f'K={K_debate} — Silhouette Score: {silhouette_score(X_scaled, debate_labels):.4f}\\n')\n",
+        "for k in range(K_debate):\n",
+        "    mask = debate_labels == k\n",
+        "    print(f'Cluster {k}: {mask.sum()} countries | '\n",
+        "          f'GDP/cap ${df.loc[mask, \"gdp_per_capita_ppp\"].mean():,.0f} | '\n",
+        "          f'Life Exp {df.loc[mask, \"life_expectancy\"].mean():.1f} | '\n",
+        "          f'Infant Mort {df.loc[mask, \"infant_mortality\"].mean():.1f}')"
+      ]
+    },
+    {
+      "cell_type": "markdown",
+      "metadata": {
+        "id": "N6RgHOak7qyF"
+      },
+      "source": [
+        "**Expected output with K=3:** a silhouette of 0.1895 (Step 4's K=3 row), and clusters of 56, 88\n",
+        "and 65 countries. In the last lines, `:,.0f` prints a number with thousands commas and no decimals.\n",
+        "\n",
+        "**Your answers** to the three debate questions:"
+      ]
+    },
+    {
+      "cell_type": "markdown",
+      "metadata": {
+        "id": "VQZItlKw7qyG"
+      },
+      "source": [
+        "*Your answers here:*"
+      ]
+    },
+    {
+      "cell_type": "markdown",
+      "metadata": {
+        "id": "G4JTBpMQ7qyG"
+      },
+      "source": [
+        "---\n",
+        "\n",
+        "## Challenge: Cluster California Housing Block Groups (Take-Home)\n",
+        "\n",
+        "There is no starter code: write it in the cell below and in new cells under it. Give your\n",
+        "variables new names (`housing`, `X_house`, `house_scaler`): the AI section's check reads `df`,\n",
+        "`X_scaled` and `scaler`, and stops if they no longer hold the lab's numbers.\n",
+        "\n",
+        "Apply the same pipeline to the **California Housing** dataset you have used since Lab 4: 20,640\n",
+        "block groups, loaded with `fetch_california_housing(as_frame=True)` from `sklearn.datasets`, whose\n",
+        "`.frame` is a DataFrame. Instead of countries by development indicators, cluster block groups by\n",
+        "housing and demographic features.\n",
+        "\n",
+        "1. Drop the target, `MedHouseVal`: this is *unsupervised* learning.\n",
+        "2. Standardize the other eight features.\n",
+        "3. Find a K from 2 to 8 with the elbow and the silhouette. `silhouette_score` compares every pair\n",
+        "   of rows, so its cost grows with the *square* of the sample: on 20,640 rows one call compares\n",
+        "   about 213 million pairs, which takes seconds on a fast laptop and longer on Colab, for every K\n",
+        "   and every rerun. Score a random subset with\n",
+        "   `silhouette_score(X, labels, sample_size=2000, random_state=42)`. The elbow (`km.inertia_`)\n",
+        "   is cheap and needs no subsample.\n",
+        "4. Fit K-Means with your K, draw it on two principal components, and print each cluster's mean of\n",
+        "   every feature.\n",
+        "\n",
+        "**Question:** Do California's block groups cluster into economically meaningful groups? Label each\n",
+        "cluster from its means (an income level, a type of housing, a place), and say which features\n",
+        "drive the split. Read every row of the means table before you choose a label, `Latitude` and\n",
+        "`Longitude` included: the label has to be what the means show.\n",
+        "\n",
+        "If you skip the Challenge, leave its cell unrun, so your submitted notebook shows no error."
+      ]
+    },
+    {
+      "cell_type": "code",
+      "execution_count": null,
+      "metadata": {
+        "id": "3djWDKia7qyG"
+      },
+      "outputs": [],
+      "source": [
+        "# YOUR TASK — take-home Challenge: write your code here, and in new cells below"
+      ]
+    },
+    {
+      "cell_type": "markdown",
+      "metadata": {
+        "id": "JrflWnkN7qyG"
+      },
+      "source": [
+        "*Your answer here:*"
+      ]
+    },
+    {
+      "cell_type": "markdown",
+      "metadata": {
+        "id": "YfXWQA1o7qyH"
+      },
+      "source": [
+        "---\n",
+        "## Digital Portfolio: Your README\n",
+        "\n",
+        "Copy the prompt below into Claude or ChatGPT. Fill in each [YOUR VALUE] from your own output\n",
+        "first, and do not quote a number this notebook did not print. **Do NOT ask the AI to write\n",
+        "Python code — only documentation.**\n",
+        "\n",
+        "```\n",
+        "I need help writing a project README for my data science lab.\n",
+        "**Important Rule:** Do NOT generate any Python code for me.\n",
+        "\n",
+        "**What I did in this lab:**\n",
+        "* Downloaded 10 World Bank development indicators and kept\n",
+        "  [YOUR VALUE] countries; [YOUR VALUE]% of the Gini values had to be\n",
+        "  filled with the median\n",
+        "* Standardized the indicators and fitted K-Means with K=4: clusters\n",
+        "  of [YOUR VALUE] countries\n",
+        "* Compared K from 2 to 10: the silhouette was highest at K=[YOUR VALUE]\n",
+        "  ([YOUR VALUE]), against [YOUR VALUE] at K=4\n",
+        "* Drew the clusters on two principal components, which keep\n",
+        "  [YOUR VALUE]% of the variance\n",
+        "* Compared the clusters with the World Bank's income groups:\n",
+        "  [YOUR RESULT]\n",
+        "* Wrote my own prompt asking an AI for a function that chooses K by\n",
+        "  silhouette, went [YOUR VALUE] rounds, and checked it against my\n",
+        "  numbers: [YOUR RESULT]\n",
+        "\n",
+        "**Please write a README.md entry including:**\n",
+        "1. Project Title: Clustering Economies with K-Means\n",
+        "2. Objective: one sentence\n",
+        "3. Methodology: Bullet points of technical steps\n",
+        "4. Key Findings: Summary of results\n",
+        "Write it plainly, in the first person. No words like 'robust', 'comprehensive'\n",
+        "or 'leverage'. Use only the numbers I gave you.\n",
+        "```"
+      ]
+    },
+    {
+      "cell_type": "markdown",
+      "metadata": {
+        "id": "xqNHLBpW7qyH"
+      },
+      "source": [
+        "---\n",
+        "\n",
+        "## Submit this lab on GitHub\n",
+        "\n",
+        "**Repository name for this lab:** `econ3916-lab22-clustering`\n",
+        "\n",
+        "**First time?** Read the **GitHub Setup** page in the Start Here module once,\n",
+        "start to finish. It assumes you have never used git and never seen GitHub.\n",
+        "\n",
+        "1. On [github.com](https://github.com): **+** (top right) → **New repository**.\n",
+        "   Name it exactly `econ3916-lab22-clustering`, tick **Add a README file**, and create it.\n",
+        "2. In Colab: **File → Save a copy in GitHub**. Choose `econ3916-lab22-clustering`, branch `main`,\n",
+        "   commit message `Lab 22 submission`. This pushes the notebook, and the\n",
+        "   notebook's rendered output — charts included — is what is graded.\n",
+        "3. Open the repo on github.com, click `README.md`, then the pencil icon, and\n",
+        "   paste in the README you drafted from the prompt above. **Commit\n",
+        "   changes.** Check every number in it against your own output first: this\n",
+        "   goes out under your name.\n",
+        "4. On Canvas: in Colab use **File → Download → Download .ipynb**, upload that\n",
+        "   file to the assignment, and paste your repository URL in the **Comments**\n",
+        "   box beside the upload. Then click **Submit**. Do not use the Website URL\n",
+        "   tab: Canvas keeps one submission, so a URL sent on its own replaces your\n",
+        "   notebook.\n",
+        "\n",
+        "No terminal, no token, nothing to install."
+      ]
+    }
+  ],
+  "metadata": {
+    "kernelspec": {
+      "display_name": "Python 3",
+      "language": "python",
+      "name": "python3"
+    },
+    "language_info": {
+      "name": "python",
+      "version": "3.10.0"
+    },
+    "colab": {
+      "provenance": [],
+      "include_colab_link": true
+    }
+  },
+  "nbformat": 4,
+  "nbformat_minor": 0
+}
